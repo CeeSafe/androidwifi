@@ -1,0 +1,158 @@
+// The work beside the window: a thread that watches for the phone that scanned the code, pairs with it and connects to
+// it, and tells the window how far it is and which phones are connected.
+
+import ceeui_tasks;
+
+/// How far the pairing is.
+public enum Step {
+    Starting,
+    /// adb was not found.
+    NoAdb,
+    /// The code waits to be scanned.
+    Waiting,
+    Pairing,
+    Connecting,
+    /// Paired, and the phone has not shown its wireless debugging for a while: it may take a minute, or a nudge.
+    Slow,
+    /// The phone is connected.
+    Done,
+    /// It failed; the news say why.
+    Failed,
+}
+
+/// What the thread tells the window: all it knows, each time something of it changed.
+public struct News {
+    public step: Step;
+    /// Failed's reason.
+    public why: String;
+    public devices: Vector<Device>;
+}
+
+/// How long the thread rests between two looks at adb.
+const LOOK_MS: u64 = 700;
+/// After how many looks a paired phone counts as slow to connect: about 10 seconds.
+const SLOW_LOOKS: u32 = 14;
+
+/// The thread's job for the code `offer`: until it is cancelled, for the list of phones is kept after the pairing too.
+public fn pairJob(offer: borrow Offer) -> Result<Box<dyn mut fn(borrow TaskSender<News>) + Send>, AllocError> {
+    let service = offer.service.clone()?;
+    let password = offer.password.clone()?;
+    return Ok(Box.create(move (out: borrow TaskSender<News>) => {
+        let adb = findAdb() ?? {
+            let _ = out.send(News { step: Step.NoAdb, why: String.create(), devices: Vector<Device>.create() });
+            return;
+        };
+        watch(adb.view(), service.view(), password.view(), out);
+    })?);
+}
+
+fn watch(adb: StringView, service: StringView, password: StringView, out: borrow TaskSender<News>) {
+    var step = Step.Waiting;
+    var guid = String.create();           // the phone's name, once paired
+    var before = Vector<Device>.create(); // the phones connected when it paired
+    var told = String.create();           // what the window was last told, to tell it only of changes
+    var looks: u32 = 0;
+    while (!out.cancelled()) {
+        let devices = match (run(adb, ["devices", "-l"][..])) {
+            Some(said) => devicesIn(said.text.view()),
+            null => Vector<Device>.create(),
+        };
+        if ((step == Step.Connecting || step == Step.Slow) && joined(devices, before, guid.view())) {
+            step = Step.Done;
+        }
+        if (!tell(out, step, "", devices, mut told)) {
+            return;
+        }
+        if (step == Step.Waiting || step == Step.Connecting || step == Step.Slow) {
+            let services = match (run(adb, ["mdns", "services"][..])) {
+                Some(said) => said.text,
+                null => String.create(),
+            };
+            if (step == Step.Waiting) {
+                match (addressOf(services.view(), service, PAIRING)) {
+                    Some(address) => {
+                        if (!tell(out, Step.Pairing, "", devices, mut told)) {
+                            return;
+                        }
+                        let said = run(adb, ["pair", address.view(), password][..]);
+                        let text = match (said) {
+                            Some(s) => s.text,
+                            null => owned("adb did not start."),
+                        };
+                        match (pairedGuid(text.view())) {
+                            Some(name) => {
+                                guid = name;
+                                before = devices;
+                                step = Step.Connecting;
+                                continue;
+                            }
+                            null => {
+                                let _ = tell(out, Step.Failed, text.view().trim(), devices, mut told);
+                                return;
+                            }
+                        }
+                    }
+                    null => {}
+                }
+            } else {
+                // adb connects to a phone it is paired with by itself, as a rule; this is for when it does not.
+                match (addressOf(services.view(), guid.view(), CONNECT)) {
+                    Some(address) => { let _ = run(adb, ["connect", address.view()][..]); }
+                    null => {}
+                }
+                looks += 1;
+                if (looks == SLOW_LOOKS) {
+                    step = Step.Slow;
+                }
+            }
+        }
+        Thread.sleep(LOOK_MS);
+    }
+}
+
+/// Whether the phone that paired is among `devices`: by its name, or as one that was not there `before`.
+fn joined(devices: borrow Vector<Device>, before: borrow Vector<Device>, guid: StringView) -> bool {
+    for (d in devices.view()) {
+        if (guid.length > 0 && d.serial.view().startsWith(guid)) {
+            return true;
+        }
+        var known = false;
+        for (b in before.view()) {
+            known = known || b.serial.view() == d.serial.view();
+        }
+        if (!known && (d.serial.view().contains(":") || d.serial.view().contains(CONNECT))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Sends the window the news when they differ from what it was `told`. False when the job was cancelled.
+fn tell(
+    out: borrow TaskSender<News>, step: Step, why: StringView, devices: borrow Vector<Device>, told: borrow mut String,
+) -> bool {
+    var now = String.create();
+    now.format("{}", stepNumber(step))!;
+    var copies = Vector<Device>.create();
+    for (d in devices.view()) {
+        now.append("\n")!;
+        now.append(d.serial.view())!;
+        copies.push(Device { serial: owned(d.serial.view()), model: owned(d.model.view()) })!;
+    }
+    if (now.view() == told.view()) {
+        return !out.cancelled();
+    }
+    told = now;
+    return out.send(News { step: step, why: owned(why), devices: copies });
+}
+
+fn stepNumber(step: Step) -> u32 => match (step) {
+    Step.Starting => 0,
+    Step.NoAdb => 1,
+    Step.Waiting => 2,
+    Step.Pairing => 3,
+    Step.Connecting => 4,
+    Step.Done => 5,
+    Step.Failed => 6,
+    Step.Slow => 7,
+};

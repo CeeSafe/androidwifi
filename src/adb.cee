@@ -1,0 +1,230 @@
+// adb, the program of Android's platform-tools: what the app asks of it, and what its answers say.
+//
+// Pairing by QR code (Android 11 and later): the code holds a service name and a password made up here. The phone that
+// scans it announces a pairing service of that name on the network (mDNS); adb sees it, `adb pair` proves the password,
+// and from then on the phone lets this computer connect to its other service, the one adb itself works over.
+
+/// The mDNS services a phone announces: while it pairs, and while its wireless debugging is on.
+const PAIRING: StringView = "_adb-tls-pairing._tcp";
+const CONNECT: StringView = "_adb-tls-connect._tcp";
+
+/// The letters of a code's name and password: 32, so that a random byte picks each as often as any other, and none
+/// that a QR code's "WIFI:" text would need escaped.
+const LETTERS: StringView = "abcdefghijklmnopqrstuvwxyz234567";
+
+fn owned(text: StringView) -> String => String.from(text)!;
+
+/// `count` random letters, from the system's cryptographic source; null when it gives none.
+fn randomLetters(count: usize) -> String? {
+    var bytes = [0u8; 64];
+    let n = count.min(64);
+    match (Random.fill(mut bytes[0..n])) {
+        Ok() => {}
+        Err(_) => { return null; }
+    }
+    let letters = LETTERS.bytes();
+    var picked = [0u8; 64];
+    for (i in 0..n) {
+        picked[i] = letters[(bytes[i] & 31) as usize];
+    }
+    return Some(owned(StringView.fromUtf8(picked[0..n]) ?? ""));
+}
+
+/// What one QR code offers: the service the phone is to announce, and the password that proves it scanned this one.
+public struct Offer {
+    public service: String;
+    public password: String;
+
+    public fn create() -> Offer? {
+        let name = randomLetters(10) ?? { return null; };
+        let password = randomLetters(16) ?? { return null; };
+        var service = owned("ceesafe-");
+        service.append(name.view())!;
+        return Some(Offer { service: service, password: password });
+    }
+
+    /// The QR code's text, as Android's "Pair device with QR code" reads it.
+    public fn text(borrow this) -> String {
+        var t = owned("WIFI:T:ADB;S:");
+        t.append(this.service.view())!;
+        t.append(";P:")!;
+        t.append(this.password.view())!;
+        t.append(";;")!;
+        return t;
+    }
+}
+
+/// The address of the service `name` of `kind` in what `adb mdns services` prints: a line each, its name, kind and
+/// address apart by tabs.
+fn addressOf(printed: StringView, name: StringView, kind: StringView) -> String? {
+    var lines = printed.split("\n");
+    while (true) {
+        let line = lines.next() ?? { return null; };
+        var parts = line.trim().split("\t");
+        let first = parts.next() ?? "";
+        let second = parts.next() ?? "";
+        let third = parts.next() ?? "";
+        // Some versions of adb print the kind with a dot after it.
+        if (first.trim() == name && second.trim().startsWith(kind) && third.trim().length > 0) {
+            return Some(owned(third.trim()));
+        }
+    }
+    return null;
+}
+
+/// The phone's own name in `adb pair`'s "Successfully paired to 10.0.0.5:37123 [guid=adb-XYZ-abc]"; null when the
+/// text does not say it paired.
+fn pairedGuid(printed: StringView) -> String? {
+    if (!printed.contains("Successfully paired")) {
+        return null;
+    }
+    let after = printed.splitOnce("[guid=") ?? { return Some(String.create()); };
+    let guid = after.right.splitOnce("]") ?? { return Some(String.create()); };
+    return Some(owned(guid.left));
+}
+
+/// A phone adb is connected to: the name adb knows it by, and its model.
+public struct Device {
+    public serial: String;
+    public model: String;
+}
+
+/// The devices ready for use in what `adb devices -l` prints.
+fn devicesIn(printed: StringView) -> Vector<Device> {
+    var found = Vector<Device>.create();
+    var lines = printed.split("\n");
+    while (true) {
+        let line = lines.next() ?? { break; };
+        var serial = "";
+        var state = "";
+        var model = "";
+        var words = line.trim().split(" ");
+        while (true) {
+            let word = words.next() ?? { break; };
+            if (word.length == 0) {
+                continue;
+            }
+            if (serial.length == 0) {
+                serial = word;
+            } else if (state.length == 0) {
+                state = word;
+            } else if (word.startsWith("model:")) {
+                model = (word.splitOnce(":")!).right;
+            }
+        }
+        if (state == "device") {
+            var name = String.create();
+            var pieces = model.split("_");
+            while (true) {
+                let piece = pieces.next() ?? { break; };
+                if (name.length > 0) {
+                    name.append(" ")!;
+                }
+                name.append(piece)!;
+            }
+            found.push(Device { serial: owned(serial), model: name })!;
+        }
+    }
+    return found;
+}
+
+/// What a run of adb said, its errors included, and whether it succeeded; null when the program did not start.
+struct Said {
+    ok: bool;
+    text: String;
+}
+
+fn run(program: StringView, arguments: Slice<StringView>) -> Said? {
+    var list = Vector<StringView>.create();
+    list.extend(arguments)!;
+    let out = Process.capture(program, list, null).ok() ?? { return null; };
+    var text = owned(StringView.fromUtf8(out.stdout.view()) ?? "");
+    text.append(StringView.fromUtf8(out.stderr.view()) ?? "")!;
+    return Some(Said { ok: out.status == 0, text: text });
+}
+
+/// Where adb is: `ADB` when it is set, else the PATH, else where the SDK and Homebrew put it (a Mac app opened from
+/// the Finder has none of those on its PATH). Null when it is in none of them.
+fn findAdb() -> String? {
+    match (Environment.variable("ADB")) {
+        Some(path) => { return if (answers(path)) Some(owned(path)) else null; }
+        null => {}
+    }
+    var places = Vector<String>.create();
+    places.push(owned("adb"))!;
+    addPlace(mut places, "ANDROID_HOME", "/platform-tools/adb");
+    addPlace(mut places, "ANDROID_SDK_ROOT", "/platform-tools/adb");
+    addPlace(mut places, "HOME", "/Library/Android/sdk/platform-tools/adb");
+    addPlace(mut places, "HOME", "/Android/Sdk/platform-tools/adb");
+    addPlace(mut places, "HOME", "/platform-tools/adb");
+    addPlace(mut places, "HOME", "/Downloads/platform-tools/adb");
+    addPlace(mut places, "LOCALAPPDATA", "\\Android\\Sdk\\platform-tools\\adb.exe");
+    places.push(owned("/opt/homebrew/bin/adb"))!;
+    places.push(owned("/usr/local/bin/adb"))!;
+    for (place in places.view()) {
+        if (answers(place.view())) {
+            return Some(owned(place.view()));
+        }
+    }
+    return null;
+}
+
+fn addPlace(places: borrow mut Vector<String>, variable: StringView, under: StringView) {
+    match (Environment.variable(variable)) {
+        Some(folder) => {
+            var path = owned(folder);
+            path.append(under)!;
+            places.push(path)!;
+        }
+        null => {}
+    }
+}
+
+fn answers(program: StringView) -> bool {
+    let said = run(program, ["version"][..]) ?? { return false; };
+    return said.ok;
+}
+
+@test
+fn offersAreReadByAndroid() -> Result<void, TestFailure> {
+    let offer = Offer { service: owned("ceesafe-abc"), password: owned("secret") };
+    Check.isTrue(offer.text().view() == "WIFI:T:ADB;S:ceesafe-abc;P:secret;;", "the code's text")?;
+    let one = Offer.create()!;
+    let two = Offer.create()!;
+    Check.isTrue(one.password.length == 16 && one.service.length == 18, "lengths")?;
+    Check.isTrue(!(one.password.view() == two.password.view()), "two codes differ")?;
+    return Ok();
+}
+
+@test
+fn servicesAreFoundByNameAndKind() -> Result<void, TestFailure> {
+    let printed =
+        "List of discovered mdns services\nadb-XY-ab\t_adb-tls-connect._tcp\t10.0.0.5:41000\r\nceesafe-abc\t_adb-tls-pairing._tcp.\t10.0.0.5:37123\n";
+    Check.isTrue((addressOf(printed, "ceesafe-abc", PAIRING)!).view() == "10.0.0.5:37123", "pairing address")?;
+    Check.isTrue((addressOf(printed, "adb-XY-ab", CONNECT)!).view() == "10.0.0.5:41000", "connect address")?;
+    Check.isTrue(addressOf(printed, "ceesafe-abc", CONNECT) == null, "other kind")?;
+    Check.isTrue(addressOf(printed, "ceesafe-ab", PAIRING) == null, "other name")?;
+    Check.isTrue(addressOf("", "ceesafe-abc", PAIRING) == null, "nothing printed")?;
+    return Ok();
+}
+
+@test
+fn pairingSaysWhichPhone() -> Result<void, TestFailure> {
+    Check.isTrue(
+        (pairedGuid("Successfully paired to 10.0.0.5:37123 [guid=adb-XY-ab]\n")!).view() == "adb-XY-ab",
+        "guid",
+    )?;
+    Check.isTrue(pairedGuid("Failed: Wrong password or connection was dropped.\n") == null, "refused")?;
+    return Ok();
+}
+
+@test
+fn onlyReadyDevicesAreListed() -> Result<void, TestFailure> {
+    let devices = devicesIn(
+        "List of devices attached\n10.0.0.5:41000   device product:x model:moto_g_84 device:y transport_id:3\nABC   unauthorized usb:1\nDEF\toffline\n\n",
+    );
+    Check.isTrue(devices.length == 1, "one device")?;
+    Check.isTrue(devices[0].serial.view() == "10.0.0.5:41000", "its serial")?;
+    Check.isTrue(devices[0].model.view() == "moto g 84", "its model")?;
+    return Ok();
+}

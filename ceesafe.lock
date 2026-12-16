@@ -1,0 +1,36 @@
+# Written by ceesafec fetch (spec/tooling.md §4.3). Commit it with ceesafe.toml.
+
+[[package]]
+name = "ceeui"
+source = "git+https://github.com/CeeSafe/CeeUI.git"
+commit = "41b48815f73acc73c2213d894238c2c02da66c18"
+dir = "ceeui"
+hash = "sha256:3ec98345d5ab5d0dbc0df66698bb1cba0ca486182dffb8c8492dbb6964fb5677"
+
+[[package]]
+name = "ceeui_desktop"
+source = "git+https://github.com/CeeSafe/CeeUI.git"
+commit = "41b48815f73acc73c2213d894238c2c02da66c18"
+dir = "ceeui-desktop"
+hash = "sha256:63e2b8bbb161282f534ac9beba5102aac9a3d44a230eb4f78e6379637dd96967"
+
+[[package]]
+name = "ceeui_fonts"
+source = "git+https://github.com/CeeSafe/CeeUI.git"
+commit = "41b48815f73acc73c2213d894238c2c02da66c18"
+dir = "ceeui-fonts"
+hash = "sha256:6b350282e29ba70ee48e17ea66e512aa69c69429d93baf105020efb2ae6c122b"
+
+[[package]]
+name = "ceeui_tasks"
+source = "git+https://github.com/CeeSafe/CeeUI.git"
+commit = "41b48815f73acc73c2213d894238c2c02da66c18"
+dir = "ceeui-tasks"
+hash = "sha256:e07f9440a462eccceb982ce4e46582e438b10c6f59b3ccae052634d659ecd5c1"
+
+[[package]]
+name = "qrcode"
+source = "git+https://github.com/CeeSafe/CeeSafeLibs.git"
+commit = "5cdf1455269cc366e573ba55285ac43874db84a9"
+dir = "qrcode"
+hash = "sha256:ec081b6576bfe66e48e5fad4b6eaf6a090ac71a78499d0fd0279e044c1b50b2b"

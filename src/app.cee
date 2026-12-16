@@ -1,0 +1,194 @@
+// The app: its state, and the frame that shows it, in CeeUI's views.
+
+import ceeui;
+import qrcode;
+
+const GROUND: Tone = Tone { light: SLATE_50, dark: SLATE_950 };
+const INK: Tone = Tone { light: SLATE_900, dark: SLATE_100 };
+const QUIET: Tone = Tone { light: SLATE_600, dark: SLATE_400 };
+const CARD: Tone = Tone { light: WHITE, dark: SLATE_900 };
+
+public const DOWNLOAD_PAGE: StringView = "https://developer.android.com/tools/releases/platform-tools";
+
+/// The app's state.
+public struct App {
+    public offer: Offer;
+    code: QrCode;
+    public step: Step;
+    public why: String;
+    public devices: Vector<Device>;
+    /// Asked of the host: a new code, with a new job to watch for it; and the page adb is downloaded from.
+    public wantsCode: bool;
+    public wantsPage: bool;
+
+    /// Null when the system gives no random bytes for a code.
+    public fn create() -> App? {
+        let offer = Offer.create() ?? { return null; };
+        let code = codeOf(offer) ?? { return null; };
+        return Some(App {
+            offer: offer,
+            code: code,
+            step: Step.Starting,
+            why: String.create(),
+            devices: Vector<Device>.create(),
+            wantsCode: true,
+            wantsPage: false,
+        });
+    }
+
+    /// Another code, for another phone or another try. The phones connected stay listed.
+    public fn renew(borrow mut this) {
+        let offer = Offer.create() ?? { return; };
+        this.code = codeOf(offer) ?? { return; };
+        this.offer = offer;
+        this.step = Step.Starting;
+        this.wantsCode = true;
+    }
+
+    public fn hear(borrow mut this, news: News) {
+        this.step = news.step;
+        this.why = news.why;
+        this.devices = news.devices;
+    }
+}
+
+fn codeOf(offer: borrow Offer) -> QrCode? => QrCode.encode(offer.text().view().bytes(), Ecc.Medium);
+
+/// One frame of the app.
+@builder public fn appFrame(ui: borrow mut Ui, app: borrow mut App) {
+    let area = ui.safeArea();
+    ScrollView {
+        Text("Android Wi-Fi debugging").title2().bold();
+        match (app.step) {
+            Step.NoAdb => { noAdb(mut ui, mut app); }
+            Step.Done => {
+                outcome(mut ui, mut app, "Connected", "Wi-Fi debugging is on for your phone.", "Pair another phone");
+            }
+            Step.Slow => {
+                outcome(
+                    mut ui,
+                    mut app,
+                    "Paired, waiting for the phone",
+                    "The phone has not answered yet. Turn Wireless debugging off and on again on it: this window connects as soon as it shows up.",
+                    "Start over with a new code",
+                );
+            }
+            Step.Failed => {
+                let why = owned(app.why.view());
+                outcome(mut ui, mut app, "It did not work", why.view(), "Try again");
+            }
+            _ => { scan(mut ui, app); }
+        }
+        if (app.devices.length > 0) {
+            deviceList(mut ui, app);
+        }
+    }
+        .center()
+        .spacing(20.0)
+        .padding(24.0)
+        .foregroundColor(ui.ink(INK))
+        .background(ui.ink(GROUND))
+        .styled((s) => s.safe(area))
+        .id("page");
+}
+
+/// The code, and how to scan it.
+@builder fn scan(ui: borrow mut Ui, app: borrow App) {
+    qrOf(mut ui, "code", "QR code to pair a phone with", app.code, 7.0);
+    let doing = match (app.step) {
+        Step.Starting => "Starting adb…",
+        Step.Pairing => "Pairing…",
+        Step.Connecting => "Paired. Connecting…",
+        _ => "Waiting for a phone to scan the code",
+    };
+    Text(doing).bold().foregroundColor(ui.tone(BLUE_500));
+    VStack {
+        Text("1. Join the phone to the same Wi-Fi as this computer.").footnote();
+        Text("2. Open Settings, Developer options, Wireless debugging, and turn it on.").footnote();
+        Text("3. Tap \"Pair device with QR code\" and scan this code.").footnote();
+        Text(
+            "Needs Android 11 or later. If there are no Developer options, tap Build number in About phone seven times.",
+        )
+            .caption();
+    }
+        .leading()
+        .maxWidth()
+        .foregroundColor(ui.ink(QUIET));
+}
+
+/// How it ended, and a button for the next code.
+@builder fn outcome(ui: borrow mut Ui, app: borrow mut App, title: StringView, text: StringView, next: StringView) {
+    VStack {
+        Text(title).title3().bold();
+        Text(text).multilineTextAlignment(TextAlign.Center).foregroundColor(ui.ink(QUIET));
+        Button(next) { app.renew(); }
+    }
+        .maxWidth()
+        .spacing(14.0)
+        .paddingY(28.0);
+}
+
+/// What to do without adb.
+@builder fn noAdb(ui: borrow mut Ui, app: borrow mut App) {
+    VStack {
+        Text("adb is not on this computer").title3().bold();
+        Text(
+            "It comes in Google's platform-tools, a small download: Android Studio is not needed. Unpack it in your home or Downloads folder, then look again. With Homebrew: brew install android-platform-tools",
+        )
+            .multilineTextAlignment(TextAlign.Center)
+            .foregroundColor(ui.ink(QUIET));
+        HStack {
+            Button("Open the download page") { app.wantsPage = true; }
+            Button("Look again") { app.renew(); }
+        }
+    }
+        .maxWidth()
+        .spacing(14.0)
+        .paddingY(28.0);
+}
+
+/// The phones adb is connected to.
+@builder fn deviceList(ui: borrow mut Ui, app: borrow App) {
+    VStack {
+        Text("Connected devices").footnote().bold();
+        for (d in app.devices.view()) {
+            VStack {
+                Text(if (d.model.length > 0) d.model.view() else "Android device");
+                Text(d.serial.view()).caption().foregroundColor(ui.ink(QUIET));
+            }
+                .leading()
+                .spacing(2.0);
+        }
+    }
+        .leading()
+        .maxWidth()
+        .spacing(10.0)
+        .padding(14.0)
+        .cornerRadius(Radius.Lg)
+        .background(ui.ink(CARD))
+        .id("devices");
+}
+
+/// A QR code, `module` points to a module, dark on white with the four-module quiet zone around it (white in dark mode
+/// too: a scanner wants dark on light). Each row's dark runs are one box apiece.
+fn qrOf(ui: borrow mut Ui, id: StringView, said: StringView, qr: borrow QrCode, module: f32) {
+    ui.open(Style.column().id(id).p(module * 4.0).bg(WHITE));
+    for (y in 0usize..qr.size) {
+        ui.open(Style.row().h(Size.fixed(module)));
+        var x: usize = 0;
+        while (x < qr.size) {
+            let dark = qr.dark(x, y);
+            var run: usize = 1;
+            while (x + run < qr.size && qr.dark(x + run, y) == dark) {
+                run += 1;
+            }
+            let size = Style.box().w(Size.fixed(module * (truncate<u16>(run) as f32))).h(Size.fixed(module));
+            ui.open(if (dark) size.bg(BLACK) else size);
+            ui.close();
+            x += run;
+        }
+        ui.close();
+    }
+    ui.close();
+    let _ = ui.access(hashId(id), AccessRole.Image, said.bytes());
+}

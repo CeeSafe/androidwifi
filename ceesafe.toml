@@ -1,0 +1,13 @@
+[package]
+name = "androidwifi"
+version = "0.1.0"
+kind = "executable"
+windowed = true # a GUI program: no console window on Windows
+ceesafec = ">=0.95.97"
+
+[dependencies]
+ceeui = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui" }
+ceeui_fonts = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-fonts" }
+ceeui_desktop = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-desktop" }
+ceeui_tasks = { git = "https://github.com/CeeSafe/CeeUI.git", branch = "main", dir = "ceeui-tasks" }
+qrcode = { git = "https://github.com/CeeSafe/CeeSafeLibs.git", rev = "5cdf1455269cc366e573ba55285ac43874db84a9", dir = "qrcode" }
