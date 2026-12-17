@@ -69,7 +69,7 @@ fn watch(adb: StringView, service: StringView, password: StringView, out: borrow
                 null => String.create(),
             };
             if (step == Step.Waiting) {
-                match (addressOf(services.view(), service, PAIRING)) {
+                match (addressesOf(services.view(), service, PAIRING).pop()) {
                     Some(address) => {
                         if (!tell(out, Step.Pairing, "", devices, mut told)) {
                             return;
@@ -96,9 +96,10 @@ fn watch(adb: StringView, service: StringView, password: StringView, out: borrow
                 }
             } else {
                 // adb connects to a phone it is paired with by itself, as a rule; this is for when it does not.
-                match (addressOf(services.view(), guid.view(), CONNECT)) {
-                    Some(address) => { let _ = run(adb, ["connect", address.view()][..]); }
-                    null => {}
+                if (guid.length > 0) {
+                    for (address in addressesOf(services.view(), guid.view(), CONNECT).view()) {
+                        let _ = run(adb, ["connect", address.view()][..]);
+                    }
                 }
                 looks += 1;
                 if (looks == SLOW_LOOKS) {

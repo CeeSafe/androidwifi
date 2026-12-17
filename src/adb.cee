@@ -54,22 +54,26 @@ public struct Offer {
     }
 }
 
-/// The address of the service `name` of `kind` in what `adb mdns services` prints: a line each, its name, kind and
-/// address apart by tabs.
-fn addressOf(printed: StringView, name: StringView, kind: StringView) -> String? {
+/// The addresses of the services `name` of `kind` in what `adb mdns services` prints: a line each, its name, kind and
+/// address apart by tabs. A phone that announces itself again while its last announcement is still remembered (it
+/// changed networks, or its port) is also "name (2)": each is given, for only one of them answers.
+fn addressesOf(printed: StringView, name: StringView, kind: StringView) -> Vector<String> {
+    var found = Vector<String>.create();
+    var again = owned(name);
+    again.append(" (")!;
     var lines = printed.split("\n");
     while (true) {
-        let line = lines.next() ?? { return null; };
+        let line = lines.next() ?? { break; };
         var parts = line.trim().split("\t");
-        let first = parts.next() ?? "";
-        let second = parts.next() ?? "";
-        let third = parts.next() ?? "";
+        let first = (parts.next() ?? "").trim();
+        let second = (parts.next() ?? "").trim();
+        let third = (parts.next() ?? "").trim();
         // Some versions of adb print the kind with a dot after it.
-        if (first.trim() == name && second.trim().startsWith(kind) && third.trim().length > 0) {
-            return Some(owned(third.trim()));
+        if ((first == name || first.startsWith(again.view())) && second.startsWith(kind) && third.length > 0) {
+            found.push(owned(third))!;
         }
     }
-    return null;
+    return found;
 }
 
 /// The phone's own name in `adb pair`'s "Successfully paired to 10.0.0.5:37123 [guid=adb-XYZ-abc]"; null when the
@@ -89,13 +93,26 @@ public struct Device {
     public model: String;
 }
 
+/// Whether `word` is one of the states adb gives a device.
+fn isState(word: StringView) -> bool {
+    for (state in [
+        "device", "offline", "unauthorized", "authorizing", "connecting", "recovery", "sideload", "rescue",
+        "bootloader", "host", "no",
+    ]) { // "no permissions"
+        if (word == state) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// The devices ready for use in what `adb devices -l` prints.
 fn devicesIn(printed: StringView) -> Vector<Device> {
     var found = Vector<Device>.create();
     var lines = printed.split("\n");
     while (true) {
         let line = lines.next() ?? { break; };
-        var serial = "";
+        var serial = String.create(); // up to the state: a phone announced twice has a space in it, "adb-XY-ab (2)._adb…"
         var state = "";
         var model = "";
         var words = line.trim().split(" ");
@@ -104,10 +121,15 @@ fn devicesIn(printed: StringView) -> Vector<Device> {
             if (word.length == 0) {
                 continue;
             }
-            if (serial.length == 0) {
-                serial = word;
-            } else if (state.length == 0) {
-                state = word;
+            if (state.length == 0) {
+                if (serial.length > 0 && isState(word)) {
+                    state = word;
+                } else {
+                    if (serial.length > 0) {
+                        serial.append(" ")!;
+                    }
+                    serial.append(word)!;
+                }
             } else if (word.startsWith("model:")) {
                 model = (word.splitOnce(":")!).right;
             }
@@ -122,7 +144,7 @@ fn devicesIn(printed: StringView) -> Vector<Device> {
                 }
                 name.append(piece)!;
             }
-            found.push(Device { serial: owned(serial), model: name })!;
+            found.push(Device { serial: serial, model: name })!;
         }
     }
     return found;
@@ -200,11 +222,13 @@ fn offersAreReadByAndroid() -> Result<void, TestFailure> {
 fn servicesAreFoundByNameAndKind() -> Result<void, TestFailure> {
     let printed =
         "List of discovered mdns services\nadb-XY-ab\t_adb-tls-connect._tcp\t10.0.0.5:41000\r\nceesafe-abc\t_adb-tls-pairing._tcp.\t10.0.0.5:37123\n";
-    Check.isTrue((addressOf(printed, "ceesafe-abc", PAIRING)!).view() == "10.0.0.5:37123", "pairing address")?;
-    Check.isTrue((addressOf(printed, "adb-XY-ab", CONNECT)!).view() == "10.0.0.5:41000", "connect address")?;
-    Check.isTrue(addressOf(printed, "ceesafe-abc", CONNECT) == null, "other kind")?;
-    Check.isTrue(addressOf(printed, "ceesafe-ab", PAIRING) == null, "other name")?;
-    Check.isTrue(addressOf("", "ceesafe-abc", PAIRING) == null, "nothing printed")?;
+    let pairing = addressesOf(printed, "ceesafe-abc", PAIRING);
+    Check.isTrue(pairing.length == 1 && pairing[0].view() == "10.0.0.5:37123", "pairing address")?;
+    let connect = addressesOf(printed, "adb-XY-ab", CONNECT);
+    Check.isTrue(connect.length == 1 && connect[0].view() == "10.0.0.5:41000", "connect address")?;
+    Check.isTrue(addressesOf(printed, "ceesafe-abc", CONNECT).length == 0, "other kind")?;
+    Check.isTrue(addressesOf(printed, "ceesafe-ab", PAIRING).length == 0, "other name")?;
+    Check.isTrue(addressesOf("", "ceesafe-abc", PAIRING).length == 0, "nothing printed")?;
     return Ok();
 }
 
@@ -226,5 +250,23 @@ fn onlyReadyDevicesAreListed() -> Result<void, TestFailure> {
     Check.isTrue(devices.length == 1, "one device")?;
     Check.isTrue(devices[0].serial.view() == "10.0.0.5:41000", "its serial")?;
     Check.isTrue(devices[0].model.view() == "moto g 84", "its model")?;
+    return Ok();
+}
+
+// What adb 37 printed for a phone that had moved to another network: its old announcement still there, its new one "(2)".
+@test
+fn aPhoneAnnouncedTwiceIsFound() -> Result<void, TestFailure> {
+    let devices = devicesIn(
+        "List of devices attached\nadb-XY-ab (2)._adb-tls-connect._tcp device product:p model:moto_g35_5G device:m transport_id:307\n",
+    );
+    Check.isTrue(devices.length == 1, "one device")?;
+    Check.isTrue(devices[0].serial.view() == "adb-XY-ab (2)._adb-tls-connect._tcp", "its whole name")?;
+    Check.isTrue(devices[0].model.view() == "moto g35 5G", "its model")?;
+    Check.isTrue(joined(devices, devices, "adb-XY-ab"), "it is the phone that paired")?;
+    let addresses = addressesOf(
+        "List of discovered mdns services\nadb-XY-ab\t_adb-tls-connect._tcp\t10.0.0.5:36129\nadb-XY-ab (2)\t_adb-tls-connect._tcp\t10.0.0.5:39761\nadb-XY-abc\t_adb-tls-connect._tcp\t10.0.0.6:1\n",
+        "adb-XY-ab", CONNECT,
+    );
+    Check.isTrue(addresses.length == 2 && addresses[1].view() == "10.0.0.5:39761", "both addresses, no other phone's")?;
     return Ok();
 }
