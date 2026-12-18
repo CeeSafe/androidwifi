@@ -11,6 +11,9 @@ Written in [CeeSafe](https://ceesafe.github.io/CeeSafe/) with [CeeUI](https://gi
 2. On the phone: Settings, Developer options, Wireless debugging, on.
 3. Tap "Pair device with QR code" and scan the window's code.
 
+Scan it on that screen of the Android phone, not with a camera app: an iPhone's camera, or Android's, reads the code as
+a Wi-Fi network to join, which does not exist, and asks to try again.
+
 The window says when the phone is connected; `adb devices` lists it from then on. A phone paired once connects again by
 itself while its wireless debugging is on.
 

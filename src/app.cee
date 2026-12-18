@@ -107,6 +107,11 @@ fn codeOf(offer: borrow Offer) -> QrCode? => QrCode.encode(offer.text().view().b
         Text("2. Open Settings, Developer options, Wireless debugging, and turn it on.").footnote();
         Text("3. Tap \"Pair device with QR code\" and scan this code.").footnote();
         Text(
+            "Scan it on that screen of the Android phone, not with a camera app: an iPhone or a camera takes it for a Wi-Fi network to join, which does not exist.",
+        )
+            .footnote()
+            .bold();
+        Text(
             "Needs Android 11 or later. If there are no Developer options, tap Build number in About phone seven times.",
         )
             .caption();
