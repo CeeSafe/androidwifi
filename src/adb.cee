@@ -76,6 +76,29 @@ fn addressesOf(printed: StringView, name: StringView, kind: StringView) -> Vecto
     return found;
 }
 
+/// The full names (`name._adb-tls-connect._tcp`) of the services `name` of `kind`, found as `addressesOf` finds their
+/// addresses. `adb connect` to such a name is the connection adb makes by itself, so the phone is listed once; to its
+/// address, it is listed twice, and adb then wants `-s` for every command.
+fn servicesOf(printed: StringView, name: StringView, kind: StringView) -> Vector<String> {
+    var found = Vector<String>.create();
+    var again = owned(name);
+    again.append(" (")!;
+    var lines = printed.split("\n");
+    while (true) {
+        let line = lines.next() ?? { break; };
+        var parts = line.trim().split("\t");
+        let first = (parts.next() ?? "").trim();
+        let second = (parts.next() ?? "").trim();
+        if ((first == name || first.startsWith(again.view())) && second.startsWith(kind)) {
+            var full = owned(first);
+            full.append(".")!;
+            full.append(kind)!;
+            found.push(full)!;
+        }
+    }
+    return found;
+}
+
 /// The phone's own name in `adb pair`'s "Successfully paired to 10.0.0.5:37123 [guid=adb-XYZ-abc]"; null when the
 /// text does not say it paired.
 fn pairedGuid(printed: StringView) -> String? {
@@ -229,6 +252,12 @@ fn servicesAreFoundByNameAndKind() -> Result<void, TestFailure> {
     Check.isTrue(addressesOf(printed, "ceesafe-abc", CONNECT).length == 0, "other kind")?;
     Check.isTrue(addressesOf(printed, "ceesafe-ab", PAIRING).length == 0, "other name")?;
     Check.isTrue(addressesOf("", "ceesafe-abc", PAIRING).length == 0, "nothing printed")?;
+    let again =
+        "adb-XY-ab (2)\t_adb-tls-connect._tcp.\t10.0.0.6:41001\nadb-XY-ab\t_adb-tls-connect._tcp\t10.0.0.5:41000\n";
+    let names = servicesOf(again, "adb-XY-ab", CONNECT);
+    Check.isTrue(names.length == 2, "both announcements")?;
+    Check.isTrue(names[0].view() == "adb-XY-ab (2)._adb-tls-connect._tcp", "the second, by its name")?;
+    Check.isTrue(names[1].view() == "adb-XY-ab._adb-tls-connect._tcp", "the first, by its name")?;
     return Ok();
 }
 

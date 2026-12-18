@@ -95,10 +95,11 @@ fn watch(adb: StringView, service: StringView, password: StringView, out: borrow
                     null => {}
                 }
             } else {
-                // adb connects to a phone it is paired with by itself, as a rule; this is for when it does not.
+                // adb connects to a phone it is paired with by itself, as a rule; this is for when it does not. By the
+                // service's name, as adb does: by its address, the phone would be listed twice.
                 if (guid.length > 0) {
-                    for (address in addressesOf(services.view(), guid.view(), CONNECT).view()) {
-                        let _ = run(adb, ["connect", address.view()][..]);
+                    for (name in servicesOf(services.view(), guid.view(), CONNECT).view()) {
+                        let _ = run(adb, ["connect", name.view()][..]);
                     }
                 }
                 looks += 1;
